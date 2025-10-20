@@ -43,7 +43,6 @@ export const createString = async (req, res) => {
       created_at: new Date().toISOString(),
     });
 
-    // Response must match spec: id, value, properties, created_at
     return res.status(201).json({
       id: doc.id,
       value: doc.value,
@@ -87,7 +86,6 @@ export const getAllStrings = async (req, res) => {
 
     const filters = {};
 
-    // Validate and apply is_palindrome
     if (is_palindrome !== undefined) {
       if (is_palindrome !== "true" && is_palindrome !== "false") {
         return res.status(400).json({ error: "is_palindrome must be true or false" });
@@ -95,20 +93,24 @@ export const getAllStrings = async (req, res) => {
       filters["properties.is_palindrome"] = is_palindrome === "true";
     }
 
-    // numeric filters
     if (min_length !== undefined) {
       const n = Number(min_length);
-      if (!Number.isInteger(n) || n < 0) return res.status(400).json({ error: "min_length must be a non-negative integer" });
+      if (!Number.isInteger(n) || n < 0)
+        return res.status(400).json({ error: "min_length must be a non-negative integer" });
       filters["properties.length"] = { ...(filters["properties.length"] || {}), $gte: n };
     }
+
     if (max_length !== undefined) {
       const n = Number(max_length);
-      if (!Number.isInteger(n) || n < 0) return res.status(400).json({ error: "max_length must be a non-negative integer" });
+      if (!Number.isInteger(n) || n < 0)
+        return res.status(400).json({ error: "max_length must be a non-negative integer" });
       filters["properties.length"] = { ...(filters["properties.length"] || {}), $lte: n };
     }
+
     if (word_count !== undefined) {
       const n = Number(word_count);
-      if (!Number.isInteger(n) || n < 0) return res.status(400).json({ error: "word_count must be a non-negative integer" });
+      if (!Number.isInteger(n) || n < 0)
+        return res.status(400).json({ error: "word_count must be a non-negative integer" });
       filters["properties.word_count"] = n;
     }
 
@@ -116,7 +118,6 @@ export const getAllStrings = async (req, res) => {
       if (typeof contains_character !== "string" || contains_character.length === 0) {
         return res.status(400).json({ error: "contains_character must be a non-empty string" });
       }
-      // treat as single char search (but allow string)
       filters.value = { $regex: contains_character, $options: "i" };
     }
 
@@ -139,7 +140,6 @@ export const getAllStrings = async (req, res) => {
 };
 
 /* Natural language filter parser (simple heuristics) */
-/* GET /strings/filter-by-natural-language?query=... */
 export const naturalLanguageFilter = async (req, res) => {
   try {
     const { query } = req.query;
@@ -147,42 +147,27 @@ export const naturalLanguageFilter = async (req, res) => {
 
     const q = query.toLowerCase();
     const parsed = {};
-    // simple patterns:
-    if (q.includes("palindromic") || q.includes("palindromic strings") || q.includes("palindromic string") || q.includes("palindromic strings")) {
-      parsed["properties.is_palindrome"] = true;
-    }
-    if (q.includes("single word") || q.includes("one word") || q.includes("single-word")) {
+
+    if (q.includes("palindromic")) parsed["properties.is_palindrome"] = true;
+    if (q.includes("single word") || q.includes("one word") || q.includes("single-word"))
       parsed["properties.word_count"] = 1;
-    }
-    // longer than N => min_length = N+?
+
     const longerMatch = q.match(/longer than (\d+)/);
     if (longerMatch) {
       const n = parseInt(longerMatch[1], 10);
       parsed["properties.length"] = { $gt: n };
     }
-    // "strings longer than 10 characters" mapped as min_length = 11 in spec example; here we parse >n
-    const containsLetter = q.match(/contain(?:ing)? the letter ([a-z])/); // e.g. "containing the letter z"
-    if (containsLetter) {
+
+    // ✅ Improved version for "containing the letter" and "first vowel"
+    const containsLetter = q.match(/contain(?:ing)? the letter ([a-z])/i);
+    if (containsLetter && containsLetter[1]) {
       parsed.value = { $regex: containsLetter[1], $options: "i" };
-    } else {
-      const containsFirstVowel = q.match(/contain.*first vowel/);
-      if (containsFirstVowel) {
-        parsed.value = { $regex: "[aeiou]", $options: "i" };
-      }
-      const containsChar = q.match(/containing the letter (\w)/);
-      if (containsChar) parsed.value = { $regex: containsChar[1], $options: "i" };
+    } else if (/contain.*first vowel/i.test(q)) {
+      parsed.value = { $regex: "[aeiou]", $options: "i" };
     }
 
-    if (Object.keys(parsed).length === 0) {
+    if (Object.keys(parsed).length === 0)
       return res.status(400).json({ error: "Unable to parse natural language query" });
-    }
-
-    // check for conflicting filters: e.g., parsed.is_palindrome === true and parsed.properties.is_palindrome === false
-    // (simple conflict detection: if both eq and not eq present)
-    // For this simple parser conflicts are unlikely, but implement detection: if length filter is object and word_count exact mismatch etc.
-    // Example: if parsed has both properties.word_count and properties.word_count contradictory - handle (not expected here)
-    // If conflict -> 422
-    // (Keep simple — no contradictions produced by our heuristics)
 
     const data = await StringData.find(parsed).sort({ created_at: -1 });
 
